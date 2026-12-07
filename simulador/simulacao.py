@@ -106,3 +106,71 @@ def _com_frete(canal: Canal, frete: float | None) -> Canal:
     # Frete informado vale onde o canal cobra frete do vendedor; faixas sem frete continuam sem.
     faixas = tuple(replace(f, frete=frete) if f.frete else f for f in canal.faixas)
     return replace(canal, faixas=faixas)
+
+
+@dataclass(frozen=True)
+class UnidadeVsKit:
+    """Venda avulsa e venda em kit no mesmo canal, ambas por unidade.
+
+    Usa o preço informado quando houver; sem ele, o preço sugerido para a margem pedida.
+    """
+
+    canal_id: str
+    canal: str
+    unidade: Precificacao | None
+    kit_por_unidade: Precificacao | None
+    preco_informado_unidade: bool
+    preco_informado_kit: bool
+
+    @property
+    def ganho_por_unidade(self) -> float | None:
+        if self.unidade is None or self.kit_por_unidade is None:
+            return None
+        return self.kit_por_unidade.lucro - self.unidade.lucro
+
+
+def unidade_vs_kit(
+    cotacao: Cotacao,
+    empresa: Empresa,
+    regras: Regras,
+    margem: float,
+    unidades_kit: int,
+    preco_unidade: float | None = None,
+    preco_kit: float | None = None,
+    frete_kit: float | None = None,
+) -> tuple[UnidadeVsKit, ...]:
+    if unidades_kit < 2:
+        raise ValueError("O kit precisa ter pelo menos 2 unidades")
+    avulsa = simular(cotacao, empresa, regras, Venda(margem, 1, None, _em_todos(regras, preco_unidade)))
+    kit = simular(cotacao, empresa, regras, Venda(margem, unidades_kit, frete_kit, _em_todos(regras, preco_kit)))
+    return tuple(
+        UnidadeVsKit(
+            canal_id=u.canal_id,
+            canal=u.canal,
+            unidade=u.avaliacoes.get("informado", u.sugerido),
+            kit_por_unidade=_por_unidade(k.avaliacoes.get("informado", k.sugerido), unidades_kit),
+            preco_informado_unidade=bool(preco_unidade),
+            preco_informado_kit=bool(preco_kit),
+        )
+        for u, k in zip(avulsa.canais, kit.canais)
+    )
+
+
+def _em_todos(regras: Regras, preco: float | None) -> dict[str, dict[str, float]]:
+    return {"informado": {c.id: preco for c in regras.canais}} if preco else {}
+
+
+def _por_unidade(p: Precificacao | None, unidades: int) -> Precificacao | None:
+    if p is None:
+        return None
+    return Precificacao(
+        canal=p.canal,
+        preco=p.preco / unidades,
+        custo=p.custo / unidades,
+        comissao=p.comissao / unidades,
+        tarifa_fixa=p.tarifa_fixa / unidades,
+        frete=p.frete / unidades,
+        imposto=p.imposto / unidades,
+        lucro=p.lucro / unidades,
+        margem=p.margem,
+    )

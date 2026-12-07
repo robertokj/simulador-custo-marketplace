@@ -107,3 +107,27 @@ def test_frete_informado_substitui_o_frete_da_tabela(regras):
     resultado = simular(COTACAO, EMPRESA, regras, venda)
     assert canal(resultado, "ml_classico").sugerido.frete == 35.0
     assert canal(resultado, "shopee").sugerido.frete == 0
+
+
+def test_unidade_vs_kit_divide_tudo_pelas_unidades(regras):
+    from simulador import unidade_vs_kit
+
+    linhas = unidade_vs_kit(COTACAO, EMPRESA, regras, 0.15, 5, preco_unidade=89.90, preco_kit=399.0)
+    shopee = next(l for l in linhas if l.canal_id == "shopee")
+    assert shopee.unidade.preco == 89.90
+    assert shopee.unidade.tarifa_fixa == 16.0
+    assert shopee.kit_por_unidade.preco == pytest.approx(399.0 / 5)
+    assert shopee.kit_por_unidade.custo == pytest.approx(40.0)
+    assert shopee.kit_por_unidade.tarifa_fixa == pytest.approx(26.0 / 5)
+    lucro_kit = 399.0 * (1 - 0.14 - 0.0845) - 26.0 - 200.0
+    assert shopee.kit_por_unidade.lucro == pytest.approx(lucro_kit / 5)
+    assert shopee.ganho_por_unidade == pytest.approx(lucro_kit / 5 - shopee.unidade.lucro)
+
+
+def test_unidade_vs_kit_sem_preco_usa_o_sugerido(regras):
+    from simulador import unidade_vs_kit
+
+    for linha in unidade_vs_kit(COTACAO, EMPRESA, regras, 0.15, 3):
+        assert not linha.preco_informado_unidade
+        assert linha.unidade.margem == pytest.approx(0.15, abs=1e-9) or linha.unidade.margem > 0.15
+        assert linha.kit_por_unidade.margem >= 0.15 - 1e-9
