@@ -13,6 +13,12 @@ O destino da mercadoria é sempre o Paraná.
 
 > **Aviso:** o resultado é uma simulação. Confirme com o seu contador antes da compra.
 
+## Telas
+
+![Cotações lado a lado](docs/tela-cotacoes.png)
+
+![Custo real e preço por canal](docs/tela-resultados.png)
+
 ## Como usar
 
 **No navegador:** abra o app publicado no Streamlit Community Cloud (link na descrição do repositório).
