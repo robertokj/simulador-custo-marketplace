@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import pandas as pd
 import streamlit as st
 
-from simulador import Cotacao, Empresa, Regime, Venda, carregar_regras, comparar, opcoes_mva
+from simulador import Cotacao, Empresa, Regime, Venda, carregar_regras, comparar, opcoes_mva, unidade_vs_kit
 from simulador.simples import ForaDoSimples, aliquota_efetiva_simples
 
 UFS = [
@@ -50,20 +52,34 @@ def painel_empresa(regras) -> Empresa | None:
     return empresa
 
 
-def painel_venda() -> tuple[float, int, float | None]:
+@dataclass(frozen=True)
+class Kit:
+    unidades: int
+    preco: float
+    frete: float | None
+
+
+def painel_venda() -> tuple[float, float, Kit | None]:
     st.sidebar.header("Venda")
     margem = st.sidebar.number_input("Margem desejada (% do preço de venda)", 0.0, 90.0, 15.0, step=1.0) / 100
-    unidades = st.sidebar.number_input(
-        "Unidades por anúncio (kit)", 1, 100, 1, step=1, key="kit",
-        help="Preços, encargos e lucro passam a ser do kit inteiro: comissão sobre o preço do kit, uma tarifa fixa e um frete.",
+    meu_preco = st.sidebar.number_input(
+        "Meu preço de venda (R$)", 0.0, step=1.0, key="meu_preco",
+        help="Comparado com o preço sugerido em todos os canais. Deixe 0 para ver só a sugestão.",
+    )
+    if not st.sidebar.checkbox("Venda por kit", key="venda_kit"):
+        return margem, meu_preco, None
+    unidades = st.sidebar.number_input("Unidades no kit", 2, 100, 5, step=1, key="kit")
+    preco_kit = st.sidebar.number_input(
+        "Meu preço para o kit (R$)", 0.0, step=1.0, key="preco_kit",
+        help="Deixe 0 para usar o preço sugerido do kit.",
     )
     frete = None
-    if st.sidebar.checkbox("Informar o frete pago pelo vendedor", help="Use quando o kit pesa mais que a unidade."):
+    if st.sidebar.checkbox("Informar o frete do kit", help="O kit pesa mais que a unidade."):
         frete = st.sidebar.number_input(
-            "Frete do vendedor por anúncio (R$)", 0.0, step=1.0, value=30.0,
+            "Frete pago pelo vendedor no kit (R$)", 0.0, step=1.0, value=30.0,
             help="Substitui o frete da tabela nos canais que cobram frete do vendedor (Mercado Livre acima de R$ 79).",
         )
-    return margem, int(unidades), frete
+    return margem, meu_preco, Kit(int(unidades), preco_kit, frete)
 
 
 def painel_regras(regras) -> None:
@@ -119,21 +135,6 @@ def escolher_mva(k: str, ncm: str, regras) -> float | None | bool:
         st.warning("Escolha a opção de MVA para calcular esta cotação.")
         return False
     return opcoes[escolha].mva_original
-
-
-def precos_meus(regras, unidades: int) -> dict[str, float]:
-    rotulo = "Meu preço de venda do kit (R$)" if unidades > 1 else "Meu preço de venda (R$)"
-    st.subheader("Meu preço")
-    por_canal = st.checkbox("Preço diferente por canal", key="meu_por_canal")
-    if not por_canal:
-        preco = st.number_input(rotulo, 0.0, step=1.0, key="meu_preco",
-                                help="Deixe 0 para ver só o preço sugerido.")
-        return {canal.id: preco for canal in regras.canais}
-    colunas = st.columns(len(regras.canais))
-    return {
-        canal.id: col.number_input(canal.nome, 0.0, step=1.0, key="meu_" + canal.id)
-        for col, canal in zip(colunas, regras.canais)
-    }
 
 
 def precos_concorrente(regras) -> dict[str, float]:
@@ -210,6 +211,31 @@ def tabela_detalhe(simulacao) -> pd.DataFrame:
     return pd.DataFrame(linhas)
 
 
+def tabela_kit(linhas, unidades: int) -> pd.DataFrame:
+    def encargos(p):
+        return p.comissao + p.tarifa_fixa + p.frete + p.imposto
+
+    dados = []
+    for l in linhas:
+        u, k = l.unidade, l.kit_por_unidade
+        dados.append({
+            "Canal": l.canal,
+            "Unidade: preço": brl(u.preco) if u else "-",
+            "Unidade: custo": brl(u.custo) if u else "-",
+            "Unidade: encargos": brl(encargos(u)) if u else "-",
+            "Unidade: lucro": brl(u.lucro) if u else "-",
+            "Unidade: margem": pct(u.margem) if u else "-",
+            f"Kit de {unidades}: preço por unidade": brl(k.preco) if k else "-",
+            f"Kit de {unidades}: custo por unidade": brl(k.custo) if k else "-",
+            f"Kit de {unidades}: encargos por unidade": brl(encargos(k)) if k else "-",
+            f"Kit de {unidades}: lucro por unidade": brl(k.lucro) if k else "-",
+            f"Kit de {unidades}: margem": pct(k.margem) if k else "-",
+            "Diferença de lucro por unidade (kit − avulsa)": brl(l.ganho_por_unidade),
+            "Lucro do kit inteiro": brl(k.lucro * unidades) if k else "-",
+        })
+    return pd.DataFrame(dados).set_index("Canal").T
+
+
 def main() -> None:
     st.set_page_config(page_title="Simulador de custo e preço de venda", layout="wide")
     regras = regras_carregadas()
@@ -221,7 +247,7 @@ def main() -> None:
     )
 
     empresa = painel_empresa(regras)
-    margem, unidades, frete = painel_venda()
+    margem, meu_preco, kit = painel_venda()
     painel_regras(regras)
     if empresa is None:
         return
@@ -234,13 +260,13 @@ def main() -> None:
             st.subheader(f"Cotação {i + 1}")
             cotacoes.append(formulario_cotacao(i, regras, empresa.regime))
 
-    meus = precos_meus(regras, unidades)
+    meus = {canal.id: meu_preco for canal in regras.canais}
     concorrente = precos_concorrente(regras)
     if any(c is None for c in cotacoes):
         st.stop()
 
     avaliados = {nome: precos for nome, precos in [("Meu preço", meus), ("Concorrente", concorrente)] if any(precos.values())}
-    venda = Venda(margem, unidades, frete, avaliados)
+    venda = Venda(margem, 1, None, avaliados)
     comparacao = comparar(cotacoes, empresa, regras, venda)
     melhor = comparacao.simulacoes[comparacao.melhor]
     if quantidade > 1:
@@ -251,16 +277,29 @@ def main() -> None:
     st.subheader("Custo real por unidade")
     st.table(tabela_custos(comparacao))
 
-    anuncio = f"kit de {unidades} unidades" if unidades > 1 else "unidade"
-    st.subheader(f"Preço por canal: {anuncio}, margem de {pct(margem)}, imposto de {pct(melhor.imposto_venda)}")
+    st.subheader(f"Preço por canal: venda da unidade, margem de {pct(margem)}, imposto de {pct(melhor.imposto_venda)}")
     st.dataframe(tabela_canais(comparacao, list(avaliados)), width="stretch", hide_index=True)
 
     st.subheader("Detalhe por canal: sugerido x meu preço")
     nomes = [s.cotacao.fornecedor for s in comparacao.simulacoes]
     escolhida = st.selectbox("Cotação", range(len(nomes)), index=comparacao.melhor, format_func=lambda i: nomes[i]) if len(nomes) > 1 else 0
     if not avaliados:
-        st.caption("Informe seu preço acima para comparar com a sugestão.")
+        st.caption("Informe seu preço na barra lateral para comparar com a sugestão.")
     st.dataframe(tabela_detalhe(comparacao.simulacoes[escolhida]), width="stretch", hide_index=True)
+
+    if kit:
+        st.subheader(f"Unidade x kit de {kit.unidades}: custo e lucro por unidade")
+        origem_unidade = "meu preço" if meu_preco else "preço sugerido"
+        origem_kit = "meu preço do kit" if kit.preco else "preço sugerido do kit"
+        st.caption(
+            f"Cotação: {nomes[escolhida]}. Unidade pelo {origem_unidade}; kit pelo {origem_kit}. "
+            "Encargos = comissão + tarifa fixa + frete do vendedor + imposto. O kit paga uma tarifa fixa e um frete."
+        )
+        linhas = unidade_vs_kit(
+            cotacoes[escolhida], empresa, regras, margem, kit.unidades,
+            preco_unidade=meu_preco or None, preco_kit=kit.preco or None, frete_kit=kit.frete,
+        )
+        st.table(tabela_kit(linhas, kit.unidades))
 
     with st.expander("Observações dos canais"):
         for canal in regras.canais:

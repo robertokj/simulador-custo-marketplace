@@ -38,8 +38,8 @@ pytest
 2. Defina a margem desejada, em % do preço de venda.
 3. Preencha de 1 a 3 cotações: fornecedor, UF, regime do fornecedor, preço, NCM, origem, IPI, frete e outras despesas por unidade.
 4. O simulador busca o NCM na tabela de ST do Paraná. Se houver mais de uma opção, escolha o CEST. Se o NCM não estiver na tabela, o cálculo sai sem ST, ou você informa a MVA manualmente.
-5. Em **Meu preço**, digite quanto quer vender (um preço para todos os canais ou um por canal). O detalhe por canal mostra a sugestão e o seu preço lado a lado: comissão, tarifa fixa, frete, imposto, lucro, margem e a diferença de lucro.
-6. Para vender em kit, informe as **unidades por anúncio** na barra lateral. Se o kit pesa mais, informe o frete pago pelo vendedor.
+5. Na barra lateral, abaixo da margem, digite **Meu preço de venda**. O detalhe por canal mostra a sugestão e o seu preço lado a lado: comissão, tarifa fixa, frete, imposto, lucro, margem e a diferença de lucro.
+6. Para vender em kit, marque **Venda por kit** e informe as unidades e o seu preço para o kit (0 usa o preço sugerido). A tabela "Unidade x kit" compara custo, encargos, lucro e margem da venda avulsa com os de cada unidade dentro do kit. Se o kit pesa mais, informe o frete do kit.
 7. Opcional: informe o preço do concorrente em cada canal.
 
 ## Regras de cálculo
