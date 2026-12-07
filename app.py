@@ -57,16 +57,20 @@ def painel_regras(regras) -> None:
             st.markdown(f"**{ref.arquivo}**: {ref.data_referencia}  \n{ref.fonte}")
 
 
+EXEMPLOS = [("SP", 100.0, 0.0), ("SC", 94.0, 4.5), ("PR", 108.0, 0.0)]
+
+
 def formulario_cotacao(i: int, regras, regime_empresa: Regime) -> Cotacao | None:
     k = f"c{i}_"
+    uf_exemplo, preco_exemplo, frete_exemplo = EXEMPLOS[i]
     fornecedor = st.text_input("Fornecedor", f"Fornecedor {i + 1}", key=k + "forn")
-    uf = st.selectbox("UF do fornecedor", UFS, index=UFS.index("SP"), key=k + "uf")
+    uf = st.selectbox("UF do fornecedor", UFS, index=UFS.index(uf_exemplo), key=k + "uf")
     regime_forn = st.selectbox("Regime do fornecedor", REGIMES, index=1, format_func=lambda r: r.value, key=k + "rf")
-    preco = st.number_input("Preço unitário (R$)", 0.0, step=1.0, value=100.0, key=k + "preco")
+    preco = st.number_input("Preço unitário (R$)", 0.0, step=1.0, value=preco_exemplo, key=k + "preco")
     ncm = st.text_input("NCM", "8544.42.00", key=k + "ncm")
     importado = st.radio("Origem", ["Nacional", "Importado"], horizontal=True, key=k + "orig") == "Importado"
     ipi = st.number_input("IPI (%)", 0.0, 100.0, 0.0, step=0.5, key=k + "ipi") / 100
-    frete = st.number_input("Frete por unidade (R$)", 0.0, step=0.5, key=k + "frete")
+    frete = st.number_input("Frete por unidade (R$)", 0.0, step=0.5, value=frete_exemplo, key=k + "frete")
     despesas = st.number_input("Outras despesas por unidade (R$)", 0.0, step=0.5, key=k + "desp")
 
     credito_sn = 0.0
@@ -191,7 +195,7 @@ def main() -> None:
         )
 
     st.subheader("Custo real por unidade")
-    st.dataframe(tabela_custos(comparacao), width="stretch")
+    st.table(tabela_custos(comparacao))
 
     st.subheader(f"Preço por canal (margem de {pct(margem)}, imposto de {pct(melhor.imposto_venda)})")
     st.dataframe(tabela_canais(comparacao, any(concorrente.values())), width="stretch", hide_index=True)
