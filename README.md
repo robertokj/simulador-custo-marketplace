@@ -1,0 +1,139 @@
+# Simulador de custo de compra e preço de venda em marketplaces
+
+Na compra para revenda, o preço da cotação raramente é o custo real. Depois de ICMS, substituição tributária (ST), IPI e frete, o fornecedor com o menor preço unitário pode sair mais caro, e a margem em cada marketplace só aparece depois que a mercadoria chegou.
+
+O simulador responde antes da compra:
+
+- quanto o produto vai custar de fato, por unidade;
+- por quanto vender em cada canal (Mercado Livre Clássico e Premium, Shopee, Amazon, Magalu e loja própria);
+- qual de até 3 cotações dá mais margem;
+- com o preço do concorrente, qual a margem real e o preço mínimo sem prejuízo.
+
+O destino da mercadoria é sempre o Paraná.
+
+> **Aviso:** o resultado é uma simulação. Confirme com o seu contador antes da compra.
+
+## Como usar
+
+**No navegador:** abra o app publicado no Streamlit Community Cloud (link na descrição do repositório).
+
+**Na sua máquina** (Python 3.11 ou superior):
+
+```bash
+pip install -r requirements-dev.txt
+streamlit run app.py
+pytest
+```
+
+1. Na barra lateral, escolha o regime da empresa. No Simples, informe o faturamento dos últimos 12 meses (RBT12); nos outros regimes, a alíquota total de impostos sobre a venda.
+2. Defina a margem desejada, em % do preço de venda.
+3. Preencha de 1 a 3 cotações: fornecedor, UF, regime do fornecedor, preço, NCM, origem, IPI, frete e outras despesas por unidade.
+4. O simulador busca o NCM na tabela de ST do Paraná. Se houver mais de uma opção, escolha o CEST. Se o NCM não estiver na tabela, o cálculo sai sem ST, ou você informa a MVA manualmente.
+5. Opcional: no modo inverso, informe o preço do concorrente em cada canal.
+
+## Regras de cálculo
+
+Abreviações: P = preço da cotação, F = frete, D = outras despesas. Percentuais em fração.
+
+**Alíquota de ICMS da operação:** 12% para mercadoria nacional vinda de outro estado, 4% para importada, alíquota interna do Paraná (19,5%) para fornecedor paranaense.
+
+**MVA ajustada** (compra interestadual com ST):
+
+```
+MVA_aj = (1 + MVA_orig) × (1 − ALQ_inter) / (1 − ALQ_intra) − 1
+```
+
+Em compra dentro do Paraná, usa a MVA original.
+
+**ICMS-ST**, com ICMS próprio = ALQ_inter × (P + F + D):
+
+```
+ICMS-ST = (P + IPI + F + D) × (1 + MVA_aj) × ALQ_intra − ICMS_próprio
+```
+
+**Custo real por unidade:**
+
+```
+C = P + F + D + IPI + ICMS-ST − créditos
+```
+
+| Regime da empresa | Crédito de ICMS | Crédito de PIS/Cofins |
+| --- | --- | --- |
+| Simples Nacional | não | não |
+| Lucro Presumido | sim, sem ST | não |
+| Lucro Real | sim, sem ST | sim, 9,25% |
+
+- Com ST não há crédito de ICMS: o imposto da cadeia é pago na entrada e a revenda sai sem débito.
+- Fornecedor do Simples: o crédito de ICMS é o percentual informado na nota sobre o valor do produto.
+- PIS e Cofins: base sem o ICMS destacado (Lei 14.592/2023) e, por conservadorismo, sem o ICMS-ST. Essa regra fica isolada porque a CBS substitui os dois a partir de 2027.
+
+**Alíquota efetiva do Simples Nacional** (Anexo I, comércio):
+
+```
+alíquota efetiva = (RBT12 × alíquota nominal − parcela a deduzir) / RBT12
+```
+
+**Preço de venda sugerido por canal:**
+
+```
+preço = (C + tarifa fixa + frete do vendedor) / (1 − comissão − imposto − margem)
+```
+
+Comissão, imposto e margem incidem sobre o preço de venda. Tarifa fixa, frete e às vezes a comissão dependem da faixa de preço, e o preço depende deles: o simulador calcula o preço em cada faixa e fica com o menor resultado que cai dentro da própria faixa. Quando a fórmula cai num vão entre faixas, o preço sobe para o início da faixa seguinte e a margem fica um pouco acima da pedida.
+
+**Modo inverso:** com o preço do concorrente, lucro = preço − C − comissão − tarifa fixa − frete − imposto, e margem = lucro / preço. O preço mínimo sem prejuízo é o preço sugerido com margem zero.
+
+**Melhor cotação:** a de menor custo real. Com o mesmo preço de venda ela dá a maior margem em todos os canais.
+
+### Premissas
+
+- Frete e despesas entram na base do ICMS e do IPI (cobrados na própria nota do fornecedor).
+- O IPI é custo: o comércio varejista não se credita do IPI.
+- Fora do escopo: ST para outros estados de destino, DIFAL na venda ao consumidor final, ISS e emissão de documentos fiscais.
+
+## Tabelas de regras
+
+Tudo o que muda com o tempo fica em `regras/`, nunca no código. Trocar um valor ali muda o resultado sem alterar código (há teste para isso). Cada arquivo tem data de referência e fonte, mostradas na tela.
+
+| Arquivo | Conteúdo |
+| --- | --- |
+| `icms_pr.yaml` | alíquota interna do Paraná e interestaduais |
+| `mva_pr.csv` | NCM, CEST, descrição, MVA original, segmento, data e fonte |
+| `simples_anexo1.csv` | faixas do Anexo I do Simples Nacional |
+| `pis_cofins.yaml` | alíquotas de crédito no Lucro Real |
+| `canais.yaml` | comissão, tarifa fixa e frete do vendedor por faixa de preço de cada canal |
+
+Os NCMs em `mva_pr.csv` funcionam como prefixo: `8544` cobre todos os códigos que começam por 8544.
+
+### Tabela de MVA da versão 1
+
+Segmento completo: **Materiais elétricos** (RICMS/PR, Anexo IX, Seção XVII), que inclui itens comuns no varejo de informática: cabos (8544), fontes, carregadores e nobreaks (8504.40), tomadas, plugues e conectores (8536).
+
+Produtos eletrônicos, eletroeletrônicos e eletrodomésticos (notebooks, computadores, periféricos, celulares, monitores, TVs) **saíram da ST no Paraná em 01/03/2026** (Decreto 12.828/2026, que revogou a Seção XXIII do Anexo IX). Por isso não estão na tabela, e o simulador calcula esses itens sem ST.
+
+### Tarifas dos canais
+
+Valores de referência públicos para informática e eletrônicos, consultados em dezembro de 2026. Comissões variam por categoria e o frete do Mercado Livre varia por peso e reputação: ajuste `canais.yaml` para a sua conta.
+
+## Estrutura do código
+
+```
+app.py                  interface Streamlit
+simulador/
+  regras.py             leitura e validação das tabelas de regras
+  mva.py                busca de MVA por NCM e escolha entre opções
+  custo.py              ICMS, MVA ajustada, ICMS-ST, créditos e custo real
+  simples.py            alíquota efetiva do Simples Nacional
+  preco.py              preço sugerido por canal, modo inverso, preço mínimo
+  simulacao.py          junta custo e preços por canal e compara cotações
+tests/                  pytest, um arquivo por módulo
+```
+
+## Dados
+
+O repositório só tem exemplos fictícios. Nenhuma nota, cotação ou preço real de empresa.
+
+## Versões
+
+- **v1.0:** simulação de cotações, busca de MVA por NCM, comparação entre fornecedores e preço sugerido por canal.
+- **v2.0 (planejada):** conferência pelo XML da NF-e, atualização automática da tabela de MVA a partir das resoluções da Secretaria da Fazenda e análise do catálogo por planilha.
