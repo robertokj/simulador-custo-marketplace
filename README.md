@@ -11,6 +11,8 @@ O simulador responde antes da compra:
 
 O destino da mercadoria é sempre o Paraná.
 
+**App:** https://simulador-custo-marketplace-bi6wjtzdo5s7tx4uta3bma.streamlit.app/
+
 > **Aviso:** o resultado é uma simulação. Confirme com o seu contador antes da compra.
 
 ## Telas
@@ -21,7 +23,7 @@ O destino da mercadoria é sempre o Paraná.
 
 ## Como usar
 
-**No navegador:** abra o app publicado no Streamlit Community Cloud (link na descrição do repositório).
+**No navegador:** [abra o app publicado no Streamlit Community Cloud](https://simulador-custo-marketplace-bi6wjtzdo5s7tx4uta3bma.streamlit.app/), sem instalar nada.
 
 **Na sua máquina** (Python 3.11 ou superior):
 
