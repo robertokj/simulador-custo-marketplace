@@ -7,7 +7,8 @@ O simulador responde antes da compra:
 - quanto o produto vai custar de fato, por unidade;
 - por quanto vender em cada canal (Mercado Livre Clássico e Premium, Shopee, Amazon, Magalu e loja própria);
 - qual de até 3 cotações dá mais margem;
-- com o preço do concorrente, qual a margem real e o preço mínimo sem prejuízo.
+- com o preço que você quer praticar ou o do concorrente, qual a margem real, os descontos de cada plataforma e o preço mínimo sem prejuízo;
+- quanto rende vender em kit (por exemplo, 5 unidades num anúncio).
 
 O destino da mercadoria é sempre o Paraná.
 
@@ -37,7 +38,9 @@ pytest
 2. Defina a margem desejada, em % do preço de venda.
 3. Preencha de 1 a 3 cotações: fornecedor, UF, regime do fornecedor, preço, NCM, origem, IPI, frete e outras despesas por unidade.
 4. O simulador busca o NCM na tabela de ST do Paraná. Se houver mais de uma opção, escolha o CEST. Se o NCM não estiver na tabela, o cálculo sai sem ST, ou você informa a MVA manualmente.
-5. Opcional: no modo inverso, informe o preço do concorrente em cada canal.
+5. Em **Meu preço**, digite quanto quer vender (um preço para todos os canais ou um por canal). O detalhe por canal mostra a sugestão e o seu preço lado a lado: comissão, tarifa fixa, frete, imposto, lucro, margem e a diferença de lucro.
+6. Para vender em kit, informe as **unidades por anúncio** na barra lateral. Se o kit pesa mais, informe o frete pago pelo vendedor.
+7. Opcional: informe o preço do concorrente em cada canal.
 
 ## Regras de cálculo
 
@@ -90,6 +93,8 @@ preço = (C + tarifa fixa + frete do vendedor) / (1 − comissão − imposto �
 Comissão, imposto e margem incidem sobre o preço de venda. Tarifa fixa, frete e às vezes a comissão dependem da faixa de preço, e o preço depende deles: o simulador calcula o preço em cada faixa e fica com o menor resultado que cai dentro da própria faixa. Quando a fórmula cai num vão entre faixas, o preço sobe para o início da faixa seguinte e a margem fica um pouco acima da pedida.
 
 **Modo inverso:** com o preço do concorrente, lucro = preço − C − comissão − tarifa fixa − frete − imposto, e margem = lucro / preço. O preço mínimo sem prejuízo é o preço sugerido com margem zero.
+
+**Kit:** o anúncio vende N unidades por um único preço. Custo do kit = N × C. Comissão e imposto incidem sobre o preço do kit, e a tarifa fixa e o frete são cobrados uma vez, pela faixa de preço do kit. O frete informado na barra lateral substitui o da tabela nos canais que cobram frete do vendedor. O lucro por unidade é o lucro do kit dividido por N.
 
 **Melhor cotação:** a de menor custo real. Com o mesmo preço de venda ela dá a maior margem em todos os canais.
 
