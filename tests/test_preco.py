@@ -1,6 +1,6 @@
 import pytest
 
-from simulador import Empresa, Regime, analisar_preco, comparar, preco_minimo, preco_sugerido
+from simulador import Empresa, Regime, Venda, analisar_preco, comparar, preco_minimo, preco_sugerido, simular
 from simulador.custo import Cotacao
 from simulador.preco import CENTAVO
 from simulador.simples import ForaDoSimples, aliquota_efetiva_simples
@@ -64,7 +64,46 @@ def test_comparacao_destaca_menor_custo_real(regras):
     com_desconto = Cotacao("B", "SP", Regime.PRESUMIDO, 95.0, "8544.42.00", ipi=0.15, frete=8.0, mva_original=0.36)
     no_parana = Cotacao("C", "PR", Regime.PRESUMIDO, 104.0, "8544.42.00", mva_original=0.36)
     empresa = Empresa(Regime.SIMPLES, rbt12=1_000_000)
-    resultado = comparar([sem_st_barato, com_desconto, no_parana], empresa, regras, margem=0.15)
+    resultado = comparar([sem_st_barato, com_desconto, no_parana], empresa, regras, Venda(margem=0.15))
     custos = [s.custo.custo_real for s in resultado.simulacoes]
     assert resultado.melhor == custos.index(min(custos))
     assert len(resultado.simulacoes[0].canais) == len(regras.canais)
+
+
+COTACAO = Cotacao("A", "SP", Regime.PRESUMIDO, 40.0, "8471.60.53")
+EMPRESA = Empresa(Regime.SIMPLES, rbt12=1_000_000)
+
+
+def canal(simulacao, canal_id):
+    return next(r for r in simulacao.canais if r.canal_id == canal_id)
+
+
+def test_meu_preco_e_concorrente_sao_avaliados_por_canal(regras):
+    venda = Venda(
+        margem=0.15,
+        precos_avaliados={"Meu preço": {"shopee": 89.90, "amazon": 79.90}, "Concorrente": {"shopee": 60.0}},
+    )
+    shopee = canal(simular(COTACAO, EMPRESA, regras, venda), "shopee")
+    assert set(shopee.avaliacoes) == {"Meu preço", "Concorrente"}
+    meu = shopee.avaliacoes["Meu preço"]
+    assert meu.preco == 89.90
+    assert meu.tarifa_fixa == 16.0
+    assert meu.lucro == pytest.approx(89.90 * (1 - 0.14 - 0.0845) - 16.0 - 40.0)
+    assert "Concorrente" not in canal(simular(COTACAO, EMPRESA, regras, venda), "amazon").avaliacoes
+
+
+def test_kit_multiplica_o_custo_e_paga_uma_tarifa_fixa(regras):
+    kit = simular(COTACAO, EMPRESA, regras, Venda(margem=0.15, unidades_kit=5))
+    shopee = canal(kit, "shopee")
+    assert shopee.sugerido.custo == pytest.approx(200.0)
+    assert shopee.sugerido.tarifa_fixa == 26.0
+    assert shopee.sugerido.margem == pytest.approx(0.15)
+    unitario = canal(simular(COTACAO, EMPRESA, regras, Venda(margem=0.15)), "shopee")
+    assert shopee.sugerido.preco < 5 * unitario.sugerido.preco
+
+
+def test_frete_informado_substitui_o_frete_da_tabela(regras):
+    venda = Venda(margem=0.15, unidades_kit=5, frete_vendedor=35.0)
+    resultado = simular(COTACAO, EMPRESA, regras, venda)
+    assert canal(resultado, "ml_classico").sugerido.frete == 35.0
+    assert canal(resultado, "shopee").sugerido.frete == 0

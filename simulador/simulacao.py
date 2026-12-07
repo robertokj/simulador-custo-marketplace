@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .custo import Cotacao, Custo, Regime, calcular_custo
 from .preco import Precificacao, SemPrecoViavel, analisar_preco, preco_minimo, preco_sugerido
-from .regras import Regras
+from .regras import Canal, Regras
 from .simples import aliquota_efetiva_simples
 
 
@@ -20,12 +20,28 @@ class Empresa:
 
 
 @dataclass(frozen=True)
+class Venda:
+    """Como o produto vai ser anunciado.
+
+    unidades_kit: unidades vendidas juntas num único anúncio. O kit paga comissão sobre o
+    preço do kit e uma única tarifa fixa e um único frete, pela faixa de preço do kit.
+    frete_vendedor: substitui o frete da tabela do canal (kit pesa mais que a unidade).
+    precos_avaliados: cenário ("Meu preço", "Concorrente") -> preço do anúncio por id de canal.
+    """
+
+    margem: float
+    unidades_kit: int = 1
+    frete_vendedor: float | None = None
+    precos_avaliados: dict[str, dict[str, float]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class ResultadoCanal:
     canal_id: str
     canal: str
     sugerido: Precificacao | None
     preco_minimo: float | None
-    concorrente: Precificacao | None = None
+    avaliacoes: dict[str, Precificacao] = field(default_factory=dict)
     erro: str = ""
 
 
@@ -34,13 +50,14 @@ class Simulacao:
     cotacao: Cotacao
     custo: Custo
     imposto_venda: float
+    unidades_kit: int
     canais: tuple[ResultadoCanal, ...]
 
 
 @dataclass(frozen=True)
 class Comparacao:
     simulacoes: tuple[Simulacao, ...]
-    melhor: int = field(default=0)
+    melhor: int = 0
 
 
 def imposto_venda(empresa: Empresa, regras: Regras) -> float:
@@ -49,42 +66,43 @@ def imposto_venda(empresa: Empresa, regras: Regras) -> float:
     return empresa.aliquota_venda
 
 
-def simular(
-    cotacao: Cotacao,
-    empresa: Empresa,
-    regras: Regras,
-    margem: float,
-    precos_concorrente: dict[str, float] | None = None,
-) -> Simulacao:
-    """precos_concorrente: preço por id de canal para o modo inverso."""
+def simular(cotacao: Cotacao, empresa: Empresa, regras: Regras, venda: Venda) -> Simulacao:
+    """Preços e lucros por canal, sempre do anúncio inteiro (o kit, quando houver)."""
+    if venda.unidades_kit < 1:
+        raise ValueError("O kit precisa ter pelo menos 1 unidade")
     custo = calcular_custo(cotacao, empresa.regime, regras)
+    custo_anuncio = custo.custo_real * venda.unidades_kit
     imposto = imposto_venda(empresa, regras)
-    precos_concorrente = precos_concorrente or {}
     resultados = []
-    for canal in regras.canais:
-        concorrente = None
-        if precos_concorrente.get(canal.id):
-            concorrente = analisar_preco(precos_concorrente[canal.id], custo.custo_real, canal, imposto)
+    for canal_original in regras.canais:
+        canal = _com_frete(canal_original, venda.frete_vendedor)
+        avaliacoes = {
+            cenario: analisar_preco(precos[canal.id], custo_anuncio, canal, imposto)
+            for cenario, precos in venda.precos_avaliados.items()
+            if precos.get(canal.id)
+        }
         try:
-            sugerido = preco_sugerido(custo.custo_real, canal, imposto, margem)
-            minimo = preco_minimo(custo.custo_real, canal, imposto)
-            resultados.append(ResultadoCanal(canal.id, canal.nome, sugerido, minimo, concorrente))
+            sugerido = preco_sugerido(custo_anuncio, canal, imposto, venda.margem)
+            minimo = preco_minimo(custo_anuncio, canal, imposto)
+            resultados.append(ResultadoCanal(canal.id, canal.nome, sugerido, minimo, avaliacoes))
         except SemPrecoViavel as erro:
-            resultados.append(ResultadoCanal(canal.id, canal.nome, None, None, concorrente, str(erro)))
-    return Simulacao(cotacao, custo, imposto, tuple(resultados))
+            resultados.append(ResultadoCanal(canal.id, canal.nome, None, None, avaliacoes, str(erro)))
+    return Simulacao(cotacao, custo, imposto, venda.unidades_kit, tuple(resultados))
 
 
-def comparar(
-    cotacoes: list[Cotacao],
-    empresa: Empresa,
-    regras: Regras,
-    margem: float,
-    precos_concorrente: dict[str, float] | None = None,
-) -> Comparacao:
+def comparar(cotacoes: list[Cotacao], empresa: Empresa, regras: Regras, venda: Venda) -> Comparacao:
     """A melhor cotação é a de menor custo real: com o mesmo preço de venda ela dá
     a maior margem em todos os canais, e com a mesma margem, o menor preço."""
     if not 1 <= len(cotacoes) <= 3:
         raise ValueError("Compare de 1 a 3 cotações")
-    simulacoes = tuple(simular(c, empresa, regras, margem, precos_concorrente) for c in cotacoes)
+    simulacoes = tuple(simular(c, empresa, regras, venda) for c in cotacoes)
     melhor = min(range(len(simulacoes)), key=lambda i: simulacoes[i].custo.custo_real)
     return Comparacao(simulacoes, melhor)
+
+
+def _com_frete(canal: Canal, frete: float | None) -> Canal:
+    if frete is None:
+        return canal
+    # Frete informado vale onde o canal cobra frete do vendedor; faixas sem frete continuam sem.
+    faixas = tuple(replace(f, frete=frete) if f.frete else f for f in canal.faixas)
+    return replace(canal, faixas=faixas)
