@@ -1,0 +1,54 @@
+# Percentuais em %, valores em R$. Cada faixa vale para preços acima do "ate" da faixa anterior até o próprio "ate" (null = sem limite).
+# frete = parte do frete paga pelo vendedor. Valores são referências públicas: confira na central de cada canal antes de precificar.
+canais:
+  - id: ml_classico
+    nome: Mercado Livre Clássico
+    data_referencia: 2026-12-07
+    fonte: "Central de Vendedores Mercado Livre: tarifas de venda e custo por unidade vigentes desde 02/03/2026 (informática e eletrônicos 11% a 13%)"
+    observacao: "Custo por unidade para pacotes até 2 kg com reputação verde. Frete acima de R$ 79 estimado para pacote até 1 kg com desconto de reputação."
+    faixas:
+      - {ate: 18.99, comissao: 12.0, tarifa_fixa: 6.25, frete: 0}
+      - {ate: 48.99, comissao: 12.0, tarifa_fixa: 7.45, frete: 0}
+      - {ate: 78.99, comissao: 12.0, tarifa_fixa: 8.75, frete: 0}
+      - {ate: null, comissao: 12.0, tarifa_fixa: 0, frete: 21.00}
+  - id: ml_premium
+    nome: Mercado Livre Premium
+    data_referencia: 2026-12-07
+    fonte: "Central de Vendedores Mercado Livre: tarifas de venda e custo por unidade vigentes desde 02/03/2026 (informática e eletrônicos 16% a 18%)"
+    observacao: "Mesmo custo por unidade e frete do Clássico."
+    faixas:
+      - {ate: 18.99, comissao: 17.0, tarifa_fixa: 6.25, frete: 0}
+      - {ate: 48.99, comissao: 17.0, tarifa_fixa: 7.45, frete: 0}
+      - {ate: 78.99, comissao: 17.0, tarifa_fixa: 8.75, frete: 0}
+      - {ate: null, comissao: 17.0, tarifa_fixa: 0, frete: 21.00}
+  - id: shopee
+    nome: Shopee
+    data_referencia: 2026-12-07
+    fonte: "Central do Vendedor Shopee: comissão e tarifa por item vigentes desde 01/03/2026 (CNPJ)"
+    observacao: "Frete grátis obrigatório já incluído na comissão. Campanhas de destaque somam 2,5 pontos."
+    faixas:
+      - {ate: 79.99, comissao: 20.0, tarifa_fixa: 4.00, frete: 0}
+      - {ate: 99.99, comissao: 14.0, tarifa_fixa: 16.00, frete: 0}
+      - {ate: 199.99, comissao: 14.0, tarifa_fixa: 20.00, frete: 0}
+      - {ate: null, comissao: 14.0, tarifa_fixa: 26.00, frete: 0}
+  - id: amazon
+    nome: Amazon
+    data_referencia: 2026-12-07
+    fonte: "Amazon Seller Central Brasil: tarifas de venda por categoria (informática 9% a 11%), plano Profissional"
+    observacao: "Plano Profissional (mensalidade fora do custo unitário) e envio próprio. Ajuste o frete se usar DBA ou FBA."
+    faixas:
+      - {ate: null, comissao: 10.0, tarifa_fixa: 0, frete: 0}
+  - id: magalu
+    nome: Magalu
+    data_referencia: 2026-12-07
+    fonte: "Portal do Parceiro Magalu: comissão por categoria e tarifa fixa por item"
+    observacao: "Comissão de referência para informática. Tarifa fixa por item estimada; confira no contrato."
+    faixas:
+      - {ate: null, comissao: 14.0, tarifa_fixa: 5.00, frete: 0}
+  - id: loja_propria
+    nome: Loja própria
+    data_referencia: 2026-12-07
+    fonte: "Taxa média de cartão de crédito à vista em gateways de pagamento"
+    observacao: "Comissão = taxa do meio de pagamento. Frete pago pelo cliente."
+    faixas:
+      - {ate: null, comissao: 5.0, tarifa_fixa: 0, frete: 0}

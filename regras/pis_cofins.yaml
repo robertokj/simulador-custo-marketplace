@@ -1,0 +1,5 @@
+# Crédito só no Lucro Real (regime não cumulativo). A CBS substitui PIS e Cofins a partir de 2027.
+data_referencia: 2026-12-07
+fonte: "Lei 10.637/2002 (PIS 1,65%) e Lei 10.833/2003 (Cofins 7,6%); Lei 14.592/2023 (ICMS fora da base do crédito)"
+pis: 1.65
+cofins: 7.6
