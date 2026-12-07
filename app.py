@@ -28,6 +28,10 @@ def pct(valor: float | None) -> str:
     return "-" if valor is None else f"{valor * 100:.2f}%".replace(".", ",")
 
 
+def pontos(valor: float) -> str:
+    return f"{valor * 100:.2f} p.p.".replace(".", ",", 1)
+
+
 @st.cache_resource
 def regras_carregadas():
     return carregar_regras()
@@ -211,29 +215,36 @@ def tabela_detalhe(simulacao) -> pd.DataFrame:
     return pd.DataFrame(linhas)
 
 
-def tabela_kit(linhas, unidades: int) -> pd.DataFrame:
+def tabela_kit(linha, unidades: int) -> pd.DataFrame:
+    """Um canal: indicadores nas linhas, venda avulsa e kit nas colunas."""
+    u, k = linha.unidade, linha.kit_por_unidade
+    if u is None or k is None:
+        return pd.DataFrame({"Aviso": ["Sem preço viável neste canal"]})
+
     def encargos(p):
         return p.comissao + p.tarifa_fixa + p.frete + p.imposto
 
-    dados = []
-    for l in linhas:
-        u, k = l.unidade, l.kit_por_unidade
-        dados.append({
-            "Canal": l.canal,
-            "Unidade: preço": brl(u.preco) if u else "-",
-            "Unidade: custo": brl(u.custo) if u else "-",
-            "Unidade: encargos": brl(encargos(u)) if u else "-",
-            "Unidade: lucro": brl(u.lucro) if u else "-",
-            "Unidade: margem": pct(u.margem) if u else "-",
-            f"Kit de {unidades}: preço por unidade": brl(k.preco) if k else "-",
-            f"Kit de {unidades}: custo por unidade": brl(k.custo) if k else "-",
-            f"Kit de {unidades}: encargos por unidade": brl(encargos(k)) if k else "-",
-            f"Kit de {unidades}: lucro por unidade": brl(k.lucro) if k else "-",
-            f"Kit de {unidades}: margem": pct(k.margem) if k else "-",
-            "Diferença de lucro por unidade (kit − avulsa)": brl(l.ganho_por_unidade),
-            "Lucro do kit inteiro": brl(k.lucro * unidades) if k else "-",
-        })
-    return pd.DataFrame(dados).set_index("Canal").T
+    indicadores = [
+        ("Preço por unidade", u.preco, k.preco, brl),
+        ("Custo por unidade", u.custo, k.custo, brl),
+        ("Encargos por unidade", encargos(u), encargos(k), brl),
+        ("Lucro por unidade", u.lucro, k.lucro, brl),
+        ("Margem", u.margem, k.margem, pct),
+        ("Lucro total do anúncio", u.lucro, k.lucro * unidades, brl),
+    ]
+    return pd.DataFrame(
+        {
+            "Unidade": [fmt(a) for _, a, _, fmt in indicadores],
+            f"Kit de {unidades}": [fmt(b) for _, _, b, fmt in indicadores],
+            "Diferença (kit − unidade)": [
+                "" if nome == "Lucro total do anúncio"
+                else pontos(b - a) if nome == "Margem"
+                else fmt(b - a)
+                for nome, a, b, fmt in indicadores
+            ],
+        },
+        index=[nome for nome, *_ in indicadores],
+    )
 
 
 def main() -> None:
@@ -299,7 +310,9 @@ def main() -> None:
             cotacoes[escolhida], empresa, regras, margem, kit.unidades,
             preco_unidade=meu_preco or None, preco_kit=kit.preco or None, frete_kit=kit.frete,
         )
-        st.table(tabela_kit(linhas, kit.unidades))
+        for aba, linha in zip(st.tabs([l.canal for l in linhas]), linhas):
+            with aba:
+                st.table(tabela_kit(linha, kit.unidades))
 
     with st.expander("Observações dos canais"):
         for canal in regras.canais:
