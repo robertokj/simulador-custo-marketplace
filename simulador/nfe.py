@@ -54,6 +54,7 @@ class ItemNota:
     ipi: float = 0.0
     credito_sn: float = 0.0
     tem_impostos: bool = False
+    st_rateado: bool = False
 
     @property
     def importado(self) -> bool:
@@ -82,10 +83,20 @@ class Nota:
     itens: tuple[ItemNota, ...]
     valor_total: float
     autorizada: bool
+    origem: str = "XML"
+    avisos: tuple[str, ...] = ()
+    icms_st_total: float = 0.0
 
     @property
     def tipo(self) -> str:
         return "NF-e autorizada" if self.autorizada else "Pedido ou NF-e sem protocolo"
+
+
+def ler_documento(conteudo: bytes) -> Nota:
+    """XML da NF-e ou PDF do DANFE, pelo conteúdo do arquivo."""
+    from .danfe import eh_pdf, ler_danfe
+
+    return ler_danfe(conteudo) if eh_pdf(conteudo) else ler_nfe(conteudo)
 
 
 def ler_nfe(conteudo: bytes | str) -> Nota:
@@ -228,7 +239,8 @@ def sugerir_mva(item: ItemNota, nota: Nota, regras: Regras) -> SugestaoMVA:
     if item.cest:
         mesmas = tuple(o for o in opcoes if _so_digitos(o.cest) == _so_digitos(item.cest))
         opcoes = mesmas or opcoes
-    da_nota = mva_original_da_nota(item, nota, regras)
+    # ST rateado do total (PDF) mistura itens com MVAs diferentes: não serve para reconstituir a MVA.
+    da_nota = None if item.st_rateado else mva_original_da_nota(item, nota, regras)
     distintas = {o.mva_original for o in opcoes}
     if len(distintas) == 1:
         return SugestaoMVA(opcoes[0].mva_original, "tabela", opcoes, da_nota)
@@ -303,7 +315,7 @@ def conferir(item: ItemNota, nota: Nota, custo: Custo) -> tuple[Diferenca, ...]:
     linhas = []
     if nota.regime_fornecedor is not Regime.SIMPLES and not item.st_retido:
         linhas.append(Diferenca("ICMS próprio", item.icms, custo.icms_proprio * q))
-    if not item.st_retido:
+    if not item.st_retido and not item.st_rateado:
         linhas.append(Diferenca("ICMS-ST", item.icms_st, custo.icms_st * q))
     linhas.append(Diferenca("IPI", item.ipi, custo.valor_ipi * q))
     return tuple(linhas)
@@ -330,6 +342,16 @@ class SimulacaoNota:
     @property
     def custo_total(self) -> float:
         return sum(i.custo_total for i in self.itens)
+
+    @property
+    def conferencia_total(self) -> tuple[Diferenca, ...]:
+        """ICMS-ST no total, quando a nota não o detalha por item (PDF do DANFE)."""
+        if not any(i.item.st_rateado for i in self.itens) or self.pendentes:
+            return ()
+        simulado = sum(i.simulacao.custo.icms_st * i.item.quantidade for i in self.itens)
+        if not (self.nota.icms_st_total or (self.nota.autorizada and simulado)):
+            return ()
+        return (Diferenca("ICMS-ST (total da nota)", self.nota.icms_st_total, simulado),)
 
 
 def simular_nota(
