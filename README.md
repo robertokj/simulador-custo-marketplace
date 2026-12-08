@@ -9,7 +9,7 @@ O simulador responde antes da compra:
 - qual de até 3 cotações dá mais margem;
 - com o preço que você quer praticar ou o do concorrente, qual a margem real, os descontos de cada plataforma e o preço mínimo sem prejuízo;
 - quanto rende vender em kit (por exemplo, 5 unidades num anúncio);
-- a partir do XML da NF-e de compra, ou de um pedido no mesmo layout, o custo real e o preço sugerido de cada item, conferindo os impostos destacados na nota.
+- a partir do XML ou do PDF (DANFE) da NF-e de compra, ou de um pedido no mesmo layout, o custo real e o preço sugerido de cada item, conferindo os impostos destacados na nota.
 
 O destino da mercadoria é sempre o Paraná.
 
@@ -45,9 +45,10 @@ pytest
 6. Para vender em kit, marque **Venda por kit** e informe as unidades e o seu preço para o kit (0 usa o preço sugerido). A tabela "Unidade x kit" compara custo, encargos, lucro e margem da venda avulsa com os de cada unidade dentro do kit. Se o kit pesa mais, informe o frete do kit.
 7. Opcional: informe o preço do concorrente em cada canal.
 
-### Importar NF-e ou pedido (XML)
+### Importar NF-e ou pedido (XML ou PDF)
 
-1. No topo, escolha **NF-e ou pedido (XML)** e suba o arquivo. Vale o XML autorizado (nfeProc), a NF-e sem protocolo e o pedido exportado no layout da NF-e, mesmo sem impostos. A pasta `exemplos/` tem uma nota e um pedido fictícios.
+1. No topo, escolha **NF-e ou pedido (XML ou PDF)** e suba o arquivo. Vale o XML autorizado (nfeProc), a NF-e sem protocolo, o pedido exportado no layout da NF-e (mesmo sem impostos) e o PDF do DANFE ou do pedido impresso nesse layout. A pasta `exemplos/` tem notas e pedidos fictícios nos dois formatos.
+   - **PDF:** precisa ser o PDF gerado pelo sistema, com texto; nota digitalizada não é lida. O DANFE não traz o regime do emitente nem o ST e o frete por item: confirme UF e regime na tela; frete, seguro e outras despesas voltam ao item pela base do ICMS, e o ICMS-ST é conferido no total da nota. Para conferir o ST item a item, use o XML.
 2. O simulador lê fornecedor, UF, regime (CRT), e de cada item: NCM, CEST, quantidade, valor, desconto, frete, seguro, outras despesas, origem, CST ou CSOSN, ICMS, ST, IPI e crédito do Simples.
 3. A MVA de cada item vem da tabela de ST do Paraná. Se o NCM não está na tabela mas a nota tem ST, a MVA ajustada da nota é convertida de volta para a original. Itens com CST 60 ou CSOSN 500 (ST já retida) ficam sem ST e sem crédito. Corrija qualquer MVA na própria tabela da tela.
 4. Se o frete foi pago fora da nota (CT-e, FOB), informe o total: ele é rateado entre os itens pelo valor.
@@ -151,7 +152,8 @@ simulador/
   preco.py              preço sugerido por canal, modo inverso, preço mínimo
   simulacao.py          junta custo e preços por canal e compara cotações
   nfe.py                leitura do XML da NF-e ou pedido, MVA por item e conferência
-exemplos/               NF-e e pedido fictícios para testar a importação
+  danfe.py              leitura do PDF do DANFE ou do pedido no mesmo layout
+exemplos/               NF-e e pedido fictícios, em XML e PDF, para testar a importação
 tests/                  pytest, um arquivo por módulo
 ```
 
