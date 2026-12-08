@@ -22,6 +22,7 @@ class Cotacao:
 
     mva_original: None quando o produto não tem ST (use mva.resolver_mva).
     credito_icms_simples: % de crédito informado na nota de fornecedor do Simples.
+    st_retido_anteriormente: ST já recolhida antes na cadeia (CST 60 ou CSOSN 500): sem ST e sem crédito.
     """
 
     fornecedor: str
@@ -35,6 +36,7 @@ class Cotacao:
     despesas: float = 0.0
     mva_original: float | None = None
     credito_icms_simples: float = 0.0
+    st_retido_anteriormente: bool = False
 
 
 @dataclass(frozen=True)
@@ -89,7 +91,7 @@ def calcular_custo(cotacao: Cotacao, regime_empresa: Regime, regras: Regras) -> 
         base_st = (valor_operacao + valor_ipi) * (1 + mva_aj)
         icms_st = max(base_st * interna - icms_proprio, 0.0)
 
-    credito_icms = _credito_icms(cotacao, regime_empresa, tem_st, icms_proprio)
+    credito_icms = _credito_icms(cotacao, regime_empresa, tem_st or cotacao.st_retido_anteriormente, icms_proprio)
     credito_pis_cofins = _credito_pis_cofins(regime_empresa, valor_operacao + valor_ipi - icms_proprio, regras)
 
     composicao = [
