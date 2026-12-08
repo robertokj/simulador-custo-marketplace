@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
 from simulador import Cotacao, Empresa, Regime, Venda, carregar_regras, comparar, opcoes_mva, unidade_vs_kit
-from simulador.nfe import NotaInvalida, ler_nfe, simular_nota, sugerir_mva
+from simulador.nfe import NotaInvalida, ler_documento, simular_nota, sugerir_mva
 from simulador.simples import ForaDoSimples, aliquota_efetiva_simples
 
 PASTA_EXEMPLOS = Path(__file__).resolve().parent / "exemplos"
@@ -24,6 +24,8 @@ REGIMES = list(Regime)
 def brl(valor: float | None) -> str:
     if valor is None:
         return "-"
+    if abs(valor) < 0.005:
+        valor = 0.0
     texto = f"{valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
     return f"R$ {texto}"
 
@@ -268,7 +270,7 @@ def main() -> None:
         return
 
     modo = st.radio(
-        "O que simular", ["Cotações", "NF-e ou pedido (XML)"], horizontal=True, key="modo",
+        "O que simular", ["Cotações", "NF-e ou pedido (XML ou PDF)"], horizontal=True, key="modo",
         help="Cotações: digite até 3 ofertas. NF-e ou pedido: suba o XML e veja custo e preço de cada item.",
     )
     if modo == "Cotações":
@@ -345,12 +347,13 @@ FONTES_MVA = {
 
 def ler_xml_da_tela() -> tuple[bytes, str] | None:
     arquivo = st.file_uploader(
-        "XML da NF-e de compra ou do pedido no layout da NF-e", type=["xml"], key="xml_nota",
-        help="Aceita o XML autorizado (nfeProc), a NF-e sem protocolo e pedidos exportados no mesmo layout.",
+        "XML ou PDF da NF-e de compra, ou do pedido no layout da NF-e", type=["xml", "pdf"], key="xml_nota",
+        help="XML: nota autorizada, NF-e sem protocolo ou pedido no mesmo layout. "
+        "PDF: DANFE ou pedido impresso no layout do DANFE, gerado pelo sistema (PDF digitalizado não tem texto).",
     )
     if arquivo is not None:
         return arquivo.getvalue(), arquivo.name
-    exemplos = sorted(PASTA_EXEMPLOS.glob("*.xml"))
+    exemplos = sorted([*PASTA_EXEMPLOS.glob("*.xml"), *PASTA_EXEMPLOS.glob("*.pdf")])
     escolha = st.selectbox(
         "Ou use um arquivo de exemplo (fictício)", [None, *exemplos], key="xml_exemplo",
         format_func=lambda p: "Nenhum" if p is None else p.name,
@@ -430,25 +433,49 @@ def tabela_precos_itens(resultado, campo: str) -> pd.DataFrame:
 
 
 def tabela_conferencia(resultado) -> pd.DataFrame:
-    linhas = []
-    for r in resultado.itens:
-        for d in r.conferencia:
-            if d.confere:
-                situacao = "Confere"
-            elif d.imposto == "ICMS-ST" and not d.na_nota:
-                situacao = "ST não destacada: o comprador recolhe na entrada"
-            else:
-                situacao = "Diferente: confira com o fornecedor ou o contador"
-            linhas.append({
-                "Item": r.item.numero,
-                "Produto": r.item.descricao,
-                "Imposto": d.imposto,
-                "Na nota": brl(d.na_nota),
-                "Simulado": brl(d.simulado),
-                "Diferença": brl(d.diferenca),
-                "Situação": situacao,
-            })
-    return pd.DataFrame(linhas)
+    return pd.DataFrame([
+        linha_conferencia(r.item.numero, r.item.descricao, d) for r in resultado.itens for d in r.conferencia
+    ])
+
+
+def tabela_conferencia_total(resultado) -> pd.DataFrame:
+    return pd.DataFrame([linha_conferencia("Total", "Todos os itens", d) for d in resultado.conferencia_total])
+
+
+def linha_conferencia(item, produto: str, d) -> dict:
+    if d.confere:
+        situacao = "Confere"
+    elif d.imposto.startswith("ICMS-ST") and not d.na_nota:
+        situacao = "ST não destacada: o comprador recolhe na entrada"
+    else:
+        situacao = "Diferente: confira com o fornecedor ou o contador"
+    return {
+        "Item": str(item),
+        "Produto": produto,
+        "Imposto": d.imposto,
+        "Na nota": brl(d.na_nota),
+        "Simulado": brl(d.simulado),
+        "Diferença": brl(d.diferenca),
+        "Situação": situacao,
+    }
+
+
+def confirmar_fornecedor_pdf(nota):
+    """O DANFE não informa o regime do emitente, e um pedido em PDF pode vir sem a chave com a UF."""
+    st.caption("Lido do PDF. Confira a UF e o regime do fornecedor: eles definem a alíquota de ICMS e os créditos.")
+    col_uf, col_regime = st.columns(2)
+    uf = col_uf.selectbox(
+        "UF do fornecedor", UFS, index=UFS.index(nota.uf) if nota.uf in UFS else None,
+        placeholder="Escolha a UF", key="pdf_uf",
+    )
+    regime = col_regime.selectbox(
+        "Regime do fornecedor", REGIMES, index=REGIMES.index(nota.regime_fornecedor),
+        format_func=lambda r: r.value, key="pdf_regime",
+    )
+    if uf is None:
+        st.warning("Não achei a UF do fornecedor no PDF. Escolha a UF para calcular.")
+        return None
+    return replace(nota, uf=uf, regime_fornecedor=regime)
 
 
 def csv_resultado(resultado) -> bytes:
@@ -474,10 +501,16 @@ def pagina_nota(empresa: Empresa, regras, margem: float) -> None:
         return
     conteudo, nome = lido
     try:
-        nota = ler_nfe(conteudo)
+        nota = ler_documento(conteudo)
     except NotaInvalida as erro:
         st.error(f"Não foi possível ler {nome}: {erro}")
         return
+    if nota.origem == "PDF":
+        nota = confirmar_fornecedor_pdf(nota)
+        if nota is None:
+            return
+    for aviso in nota.avisos:
+        st.info(aviso)
 
     st.markdown(
         f"**{nota.tipo}** {nota.numero or '-'} / série {nota.serie or '-'}, emitida em {nota.emissao or '-'}  \n"
@@ -511,7 +544,7 @@ def pagina_nota(empresa: Empresa, regras, margem: float) -> None:
     with st.expander("Preço mínimo sem prejuízo por canal"):
         st.dataframe(tabela_precos_itens(resultado, "minimo"), width="stretch", hide_index=True)
 
-    conferencia = tabela_conferencia(resultado)
+    conferencia = pd.concat([tabela_conferencia(resultado), tabela_conferencia_total(resultado)], ignore_index=True)
     if not conferencia.empty:
         st.subheader("Conferência: impostos da nota x simulação")
         st.dataframe(conferencia, width="stretch", hide_index=True)
