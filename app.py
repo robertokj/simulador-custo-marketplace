@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
 from simulador import Cotacao, Empresa, Regime, Venda, carregar_regras, comparar, opcoes_mva, unidade_vs_kit
+from simulador.nfe import NotaInvalida, ler_nfe, simular_nota, sugerir_mva
 from simulador.simples import ForaDoSimples, aliquota_efetiva_simples
+
+PASTA_EXEMPLOS = Path(__file__).resolve().parent / "exemplos"
 
 UFS = [
     "AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA", "PB",
@@ -263,6 +267,21 @@ def main() -> None:
     if empresa is None:
         return
 
+    modo = st.radio(
+        "O que simular", ["Cotações", "NF-e ou pedido (XML)"], horizontal=True, key="modo",
+        help="Cotações: digite até 3 ofertas. NF-e ou pedido: suba o XML e veja custo e preço de cada item.",
+    )
+    if modo == "Cotações":
+        pagina_cotacoes(empresa, regras, margem, meu_preco, kit)
+    else:
+        pagina_nota(empresa, regras, margem)
+
+    with st.expander("Observações dos canais"):
+        for canal in regras.canais:
+            st.markdown(f"**{canal.nome}**: {canal.observacao}")
+
+
+def pagina_cotacoes(empresa: Empresa, regras, margem: float, meu_preco: float, kit: Kit | None) -> None:
     quantidade = st.radio("Cotações a comparar", [1, 2, 3], index=1, horizontal=True)
     colunas = st.columns(quantidade)
     cotacoes = []
@@ -274,7 +293,7 @@ def main() -> None:
     meus = {canal.id: meu_preco for canal in regras.canais}
     concorrente = precos_concorrente(regras)
     if any(c is None for c in cotacoes):
-        st.stop()
+        return
 
     avaliados = {nome: precos for nome, precos in [("Meu preço", meus), ("Concorrente", concorrente)] if any(precos.values())}
     venda = Venda(margem, 1, None, avaliados)
@@ -314,9 +333,194 @@ def main() -> None:
             with aba:
                 st.table(tabela_kit(linha, kit.unidades))
 
-    with st.expander("Observações dos canais"):
-        for canal in regras.canais:
-            st.markdown(f"**{canal.nome}**: {canal.observacao}")
+
+FONTES_MVA = {
+    "tabela": "Tabela de ST do PR",
+    "nota": "Reconstituída da nota (NCM fora da tabela)",
+    "retido": "ST já retida antes (CST 60 / CSOSN 500)",
+    "sem ST": "Sem ST",
+    "escolher": "Escolha: mais de uma opção na tabela",
+}
+
+
+def ler_xml_da_tela() -> tuple[bytes, str] | None:
+    arquivo = st.file_uploader(
+        "XML da NF-e de compra ou do pedido no layout da NF-e", type=["xml"], key="xml_nota",
+        help="Aceita o XML autorizado (nfeProc), a NF-e sem protocolo e pedidos exportados no mesmo layout.",
+    )
+    if arquivo is not None:
+        return arquivo.getvalue(), arquivo.name
+    exemplos = sorted(PASTA_EXEMPLOS.glob("*.xml"))
+    escolha = st.selectbox(
+        "Ou use um arquivo de exemplo (fictício)", [None, *exemplos], key="xml_exemplo",
+        format_func=lambda p: "Nenhum" if p is None else p.name,
+    )
+    return (escolha.read_bytes(), escolha.name) if escolha else None
+
+
+def escolher_mva_itens(nota, regras, chave: str) -> dict[int, float | None]:
+    """MVA original por item, editável. Item com várias opções e sem valor fica pendente."""
+    sugestoes = {i.numero: sugerir_mva(i, nota, regras) for i in nota.itens}
+    base = pd.DataFrame([
+        {
+            "Item": i.numero,
+            "Produto": i.descricao,
+            "NCM": i.ncm,
+            "CST/CSOSN": i.cst or "-",
+            "Situação": FONTES_MVA[sugestoes[i.numero].fonte],
+            "MVA original na nota (%)": _pct_num(sugestoes[i.numero].mva_da_nota),
+            "MVA original (%)": _pct_num(sugestoes[i.numero].mva_original),
+        }
+        for i in nota.itens
+    ])
+    st.caption(
+        "A MVA vem da tabela de ST do Paraná pelo NCM. Corrija na coluna **MVA original (%)** se precisar; "
+        "deixe vazia para calcular sem ST. A MVA da nota é a ajustada pelo fornecedor, convertida de volta para a original."
+    )
+    editada = st.data_editor(
+        base, key=f"mva_{chave}", hide_index=True, width="stretch",
+        disabled=[c for c in base.columns if c != "MVA original (%)"],
+        column_config={"MVA original (%)": st.column_config.NumberColumn(min_value=0.0, max_value=500.0, step=0.01, format="%.2f")},
+    )
+    escolhas = {}
+    for item, valor in zip(nota.itens, editada["MVA original (%)"]):
+        vazio = valor is None or pd.isna(valor)
+        if vazio and sugestoes[item.numero].fonte == "escolher":
+            opcoes = "; ".join(f"CEST {o.cest}: MVA {pct(o.mva_original)}" for o in sugestoes[item.numero].opcoes)
+            st.warning(f"Item {item.numero} ({item.ncm}) tem mais de uma opção de MVA: {opcoes}. Informe a MVA na tabela.")
+            continue
+        escolhas[item.numero] = None if vazio else float(valor) / 100
+    return escolhas
+
+
+def _pct_num(valor: float | None) -> float | None:
+    return None if valor is None else round(valor * 100, 2)
+
+
+def tabela_custo_itens(resultado) -> pd.DataFrame:
+    linhas = []
+    for r in resultado.itens:
+        c, cot, q = r.simulacao.custo, r.simulacao.cotacao, r.item.quantidade
+        linhas.append({
+            "Item": r.item.numero,
+            "Produto": r.item.descricao,
+            "Qtd": f"{q:g}",
+            "Preço unit.": brl(cot.preco),
+            "Frete e despesas unit.": brl(cot.frete + cot.despesas),
+            "IPI unit.": brl(c.valor_ipi),
+            "ICMS-ST unit.": brl(c.icms_st),
+            "Créditos unit.": brl(c.credito_icms + c.credito_pis_cofins),
+            "Custo real unit.": brl(c.custo_real),
+            "Custo real total": brl(r.custo_total),
+        })
+    return pd.DataFrame(linhas)
+
+
+def tabela_precos_itens(resultado, campo: str) -> pd.DataFrame:
+    linhas = []
+    for r in resultado.itens:
+        linha = {"Item": r.item.numero, "Produto": r.item.descricao, "Custo real unit.": brl(r.simulacao.custo.custo_real)}
+        for canal in r.simulacao.canais:
+            if campo == "sugerido":
+                linha[canal.canal] = brl(canal.sugerido.preco) if canal.sugerido else "-"
+            else:
+                linha[canal.canal] = brl(canal.preco_minimo)
+        linhas.append(linha)
+    return pd.DataFrame(linhas)
+
+
+def tabela_conferencia(resultado) -> pd.DataFrame:
+    linhas = []
+    for r in resultado.itens:
+        for d in r.conferencia:
+            if d.confere:
+                situacao = "Confere"
+            elif d.imposto == "ICMS-ST" and not d.na_nota:
+                situacao = "ST não destacada: o comprador recolhe na entrada"
+            else:
+                situacao = "Diferente: confira com o fornecedor ou o contador"
+            linhas.append({
+                "Item": r.item.numero,
+                "Produto": r.item.descricao,
+                "Imposto": d.imposto,
+                "Na nota": brl(d.na_nota),
+                "Simulado": brl(d.simulado),
+                "Diferença": brl(d.diferenca),
+                "Situação": situacao,
+            })
+    return pd.DataFrame(linhas)
+
+
+def csv_resultado(resultado) -> bytes:
+    linhas = []
+    for r in resultado.itens:
+        c = r.simulacao.custo
+        linha = {
+            "item": r.item.numero, "codigo": r.item.codigo, "produto": r.item.descricao, "ncm": r.item.ncm,
+            "quantidade": r.item.quantidade, "custo_real_unit": round(c.custo_real, 2),
+            "icms_st_unit": round(c.icms_st, 2), "ipi_unit": round(c.valor_ipi, 2),
+        }
+        for canal in r.simulacao.canais:
+            linha[f"preco_sugerido_{canal.canal_id}"] = round(canal.sugerido.preco, 2) if canal.sugerido else None
+            linha[f"preco_minimo_{canal.canal_id}"] = round(canal.preco_minimo, 2) if canal.preco_minimo else None
+        linhas.append(linha)
+    return pd.DataFrame(linhas).to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig")
+
+
+def pagina_nota(empresa: Empresa, regras, margem: float) -> None:
+    st.caption("Meu preço e venda por kit valem no modo Cotações. Aqui o simulador usa a margem da barra lateral.")
+    lido = ler_xml_da_tela()
+    if lido is None:
+        return
+    conteudo, nome = lido
+    try:
+        nota = ler_nfe(conteudo)
+    except NotaInvalida as erro:
+        st.error(f"Não foi possível ler {nome}: {erro}")
+        return
+
+    st.markdown(
+        f"**{nota.tipo}** {nota.numero or '-'} / série {nota.serie or '-'}, emitida em {nota.emissao or '-'}  \n"
+        f"Fornecedor: **{nota.fornecedor}** ({nota.uf}, {'Simples Nacional' if nota.regime_fornecedor is Regime.SIMPLES else 'regime normal'})"
+    )
+    if nota.uf_destino != "PR":
+        st.warning(f"Destino da nota: {nota.uf_destino}. O simulador calcula sempre com destino no Paraná.")
+    frete_extra = st.number_input(
+        "Frete pago fora da nota (CT-e ou FOB), total em R$", 0.0, step=10.0, key="frete_extra",
+        help="Rateado entre os itens pelo valor. Entra na base do IPI e do ST, como o frete da nota.",
+    )
+
+    escolhas = escolher_mva_itens(nota, regras, f"{nome}_{len(conteudo)}")
+    resultado = simular_nota(nota, empresa, regras, Venda(margem), escolhas, frete_extra)
+    if not resultado.itens:
+        return
+
+    colunas = st.columns(4)
+    colunas[0].metric("Valor da nota", brl(nota.valor_total))
+    colunas[1].metric("Custo real total", brl(resultado.custo_total))
+    colunas[2].metric("Itens simulados", f"{len(resultado.itens)} de {len(nota.itens)}")
+    diferencas = sum(not d.confere for r in resultado.itens for d in r.conferencia)
+    colunas[3].metric("Diferenças na conferência", diferencas)
+
+    st.subheader("Custo real por item")
+    st.dataframe(tabela_custo_itens(resultado), width="stretch", hide_index=True)
+
+    imposto = resultado.itens[0].simulacao.imposto_venda
+    st.subheader(f"Preço sugerido por canal: margem de {pct(margem)}, imposto de {pct(imposto)}")
+    st.dataframe(tabela_precos_itens(resultado, "sugerido"), width="stretch", hide_index=True)
+    with st.expander("Preço mínimo sem prejuízo por canal"):
+        st.dataframe(tabela_precos_itens(resultado, "minimo"), width="stretch", hide_index=True)
+
+    conferencia = tabela_conferencia(resultado)
+    if not conferencia.empty:
+        st.subheader("Conferência: impostos da nota x simulação")
+        st.dataframe(conferencia, width="stretch", hide_index=True)
+    elif not nota.autorizada:
+        st.caption("Pedido sem impostos destacados: a simulação usa as regras do PR, sem conferência.")
+
+    st.download_button(
+        "Baixar resultado (CSV)", csv_resultado(resultado), file_name=f"simulacao-{Path(nome).stem}.csv", mime="text/csv",
+    )
 
 
 main()
