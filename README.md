@@ -164,6 +164,5 @@ O repositório só tem exemplos fictícios. Nenhuma nota, cotação ou preço re
 ## Versões
 
 - **v1.0:** simulação de cotações, busca de MVA por NCM, comparação entre fornecedores e preço sugerido por canal.
-- **v2.0 (planejada):** conferência pelo XML da NF-e, atualização automática da tabela de MVA a partir das resoluções da Secretaria da Fazenda e análise do catálogo por planilha.
-
----
+- **Importação de NF-e e DANFE (já disponível no app):** leitura do XML ou do PDF da NF-e ou do pedido, custo real e preço sugerido por item, e conferência do ICMS próprio, do ICMS-ST e do IPI destacados na nota.
+- **v2.0 (planejada):** atualização automática da tabela de MVA a partir das resoluções da Secretaria da Fazenda e análise do catálogo por planilha.
